@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Local databases & test artifacts
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+coverage/
