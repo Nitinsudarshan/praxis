@@ -128,7 +128,7 @@ pub fn restore_backup_archive(
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
         if let Some(rel) = name.strip_prefix("documents/") {
             if rel.is_empty() || rel.contains("..") || rel.contains('/') || rel.contains('\\') {
                 continue;

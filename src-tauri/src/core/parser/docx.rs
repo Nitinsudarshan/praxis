@@ -63,37 +63,39 @@ fn extract_word_xml_text(xml: &str) -> Result<String> {
             Ok(Event::Start(ref e)) => {
                 let name = e.local_name();
                 match name.as_ref() {
-                    b"t" => in_text = true,
-                    b"tab" => current_para.push(' '),
-                    b"br" | b"cr" => current_para.push('\n'),
+                    "t" => in_text = true,
+                    "tab" => current_para.push(' '),
+                    "br" | "cr" => current_para.push('\n'),
                     _ => {}
                 }
             }
             Ok(Event::Empty(ref e)) => {
                 let name = e.local_name();
                 match name.as_ref() {
-                    b"tab" => current_para.push(' '),
-                    b"br" | b"cr" => current_para.push('\n'),
+                    "tab" => current_para.push(' '),
+                    "br" | "cr" => current_para.push('\n'),
                     _ => {}
                 }
             }
             Ok(Event::Text(e)) => {
                 if in_text {
-                    if let Ok(decoded) = e.unescape() {
-                        current_para.push_str(&decoded);
+                    let raw = e.xml10_content();
+                    match quick_xml::escape::unescape(&raw) {
+                        Ok(decoded) => current_para.push_str(&decoded),
+                        Err(_) => current_para.push_str(&raw),
                     }
                 }
             }
             Ok(Event::End(ref e)) => {
                 let name = e.local_name();
                 match name.as_ref() {
-                    b"t" => in_text = false,
-                    b"tc" => {
+                    "t" => in_text = false,
+                    "tc" => {
                         if !current_para.ends_with(' ') && !current_para.is_empty() {
                             current_para.push_str(" | ");
                         }
                     }
-                    b"p" => {
+                    "p" => {
                         let trimmed = current_para.trim().trim_end_matches('|').trim().to_string();
                         if !trimmed.is_empty() {
                             paragraphs.push(trimmed);
