@@ -72,6 +72,16 @@ pub fn resolve_conflict(
 }
 
 #[tauri::command]
+pub fn dismiss_conflict(engine: State<'_, PraxisEngine>, conflict_id: String) -> CmdResult<()> {
+    engine.dismiss_conflict(&conflict_id).map_err(map_err)
+}
+
+#[tauri::command]
+pub fn reparse_all_documents(engine: State<'_, PraxisEngine>) -> CmdResult<usize> {
+    engine.reparse_all_documents().map_err(map_err)
+}
+
+#[tauri::command]
 pub fn save_work_experience(
     engine: State<'_, PraxisEngine>,
     input: WorkExperienceInput,

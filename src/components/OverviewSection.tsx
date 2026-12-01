@@ -69,7 +69,7 @@ export function OverviewSection({
           disabled={busy}
         >
           <FileUp size={15} />
-          Add Resume
+          Add Source
         </button>
       </div>
 

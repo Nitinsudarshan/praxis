@@ -7,7 +7,9 @@ interface Props {
   documents: SourceDocument[];
   busy: boolean;
   onUploadResume: () => void;
+  onUploadProfessionalDoc: () => void;
   onUploadLinkedinPdf: () => void;
+  onReparseAll: () => void;
   onReplaceDocument: (docId: string) => void;
   onExportDocument: (doc: SourceDocument) => void;
   onDeleteDocument: (docId: string) => void;
@@ -17,7 +19,9 @@ export function DocumentsSection({
   documents,
   busy,
   onUploadResume,
+  onUploadProfessionalDoc,
   onUploadLinkedinPdf,
+  onReparseAll,
   onReplaceDocument,
   onExportDocument,
   onDeleteDocument,
@@ -28,10 +32,10 @@ export function DocumentsSection({
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Source Documents</h1>
+          <h1 className="page-title">Sources & Documents</h1>
           <p className="page-subtitle">
-            All uploaded resume versions and LinkedIn exports remain preserved
-            locally and feed into one consolidated profile.
+            Add resumes, executive summaries, bios, or LinkedIn PDF exports. All
+            sources remain preserved locally and enrich one consolidated profile.
           </p>
         </div>
         <div className="btn-row">
@@ -41,7 +45,15 @@ export function DocumentsSection({
             disabled={busy}
           >
             <FileUp size={15} />
-            Upload Resume
+            Add Resume / CV
+          </button>
+          <button
+            className="btn"
+            onClick={onUploadProfessionalDoc}
+            disabled={busy}
+          >
+            <FileUp size={15} />
+            Add Executive Summary / Bio
           </button>
           <button
             className="btn"
@@ -49,8 +61,19 @@ export function DocumentsSection({
             disabled={busy}
           >
             <FileUp size={15} />
-            Upload LinkedIn PDF
+            Add LinkedIn PDF
           </button>
+          {documents.length > 0 && (
+            <button
+              className="btn"
+              onClick={onReparseAll}
+              disabled={busy}
+              title="Re-run local extraction on all preserved documents"
+            >
+              <RefreshCw size={15} />
+              Re-parse All
+            </button>
+          )}
         </div>
       </div>
 

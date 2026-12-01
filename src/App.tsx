@@ -13,8 +13,9 @@ import {
 import {
   api,
   pickBackupArchive,
-  pickResumeFile,
   pickSavePath,
+  pickSourceFile,
+  type SourcePickMode,
 } from "./lib/api";
 import type {
   EducationInput,
@@ -78,9 +79,9 @@ export function App() {
     }
   };
 
-  const handleUpload = (linkedinOnly = false, replacesDocId?: string) =>
+  const handleUpload = (mode: SourcePickMode = "resume", replacesDocId?: string) =>
     runAction(async () => {
-      const picked = await pickResumeFile(linkedinOnly);
+      const picked = await pickSourceFile(mode);
       if (!picked) return;
       const res = await api.uploadDocumentPath(
         picked.path,
@@ -92,6 +93,12 @@ export function App() {
           ? ` ${res.conflicts_detected} conflict(s) flagged for review.`
           : "";
       return `Imported "${res.document.original_filename}": extracted ${res.facts_extracted} fact(s), ${res.experiences_added} role(s), ${res.educations_added} education item(s), and ${res.skills_added} skill(s).${conflictMsg}`;
+    });
+
+  const handleReparseAll = () =>
+    runAction(async () => {
+      const count = await api.reparseAllDocuments();
+      return `Re-parsed ${count} preserved source document(s). Confirmed profile fields were kept intact.`;
     });
 
   const handleStartManually = () =>
@@ -186,8 +193,8 @@ export function App() {
         )}
         <FirstLaunch
           busy={busy}
-          onUploadResume={() => void handleUpload(false)}
-          onUploadLinkedinPdf={() => void handleUpload(true)}
+          onUploadResume={() => void handleUpload("resume")}
+          onUploadLinkedinPdf={() => void handleUpload("linkedin_pdf")}
           onStartManually={() => void handleStartManually()}
         />
       </>
@@ -226,7 +233,7 @@ export function App() {
     },
     {
       id: "documents",
-      label: "Source Documents",
+      label: "Sources",
       icon: <FileText size={16} />,
       count: snapshot.documents.length,
     },
@@ -309,7 +316,7 @@ export function App() {
                 return "Confirmed extracted value.";
               })
             }
-            onUploadResume={() => void handleUpload(false)}
+            onUploadResume={() => setTab("documents")}
             onOpenConflicts={() => setTab("conflicts")}
           />
         )}
@@ -373,9 +380,11 @@ export function App() {
           <DocumentsSection
             documents={snapshot.documents}
             busy={busy}
-            onUploadResume={() => void handleUpload(false)}
-            onUploadLinkedinPdf={() => void handleUpload(true)}
-            onReplaceDocument={(docId) => void handleUpload(false, docId)}
+            onUploadResume={() => void handleUpload("resume")}
+            onUploadProfessionalDoc={() => void handleUpload("professional_doc")}
+            onUploadLinkedinPdf={() => void handleUpload("linkedin_pdf")}
+            onReparseAll={() => void handleReparseAll()}
+            onReplaceDocument={(docId) => void handleUpload("resume", docId)}
             onExportDocument={(doc) => void handleExportDocument(doc)}
             onDeleteDocument={(docId) =>
               void runAction(async () => {
@@ -395,6 +404,12 @@ export function App() {
               runAction(async () => {
                 await api.resolveConflict(id, useCandidate);
                 return "Conflict resolved and confirmed.";
+              })
+            }
+            onDismiss={(id) =>
+              runAction(async () => {
+                await api.dismissConflict(id);
+                return "Conflict dismissed.";
               })
             }
           />

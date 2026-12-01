@@ -138,6 +138,21 @@ impl PraxisEngine {
         Ok(())
     }
 
+    pub fn dismiss_conflict(&self, conflict_id: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        profile::dismiss_conflict(&conn, conflict_id)?;
+        self.logger.info("conflict_dismissed", "ok");
+        Ok(())
+    }
+
+    pub fn reparse_all_documents(&self) -> Result<usize> {
+        let mut conn = self.conn.lock().expect("db mutex poisoned");
+        let count = profile::reparse_all_documents(&mut conn, &self.vault)?;
+        self.logger
+            .info("documents_reparsed", &format!("count={count}"));
+        Ok(count)
+    }
+
     pub fn save_work_experience(&self, input: WorkExperienceInput) -> Result<WorkExperience> {
         let conn = self.conn.lock().expect("db mutex poisoned");
         let exp = profile::save_work_experience(&conn, input)?;

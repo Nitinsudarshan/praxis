@@ -7,6 +7,7 @@ interface Props {
   documents: SourceDocument[];
   busy: boolean;
   onResolve: (conflictId: string, useCandidate: boolean) => Promise<void>;
+  onDismiss: (conflictId: string) => Promise<void>;
 }
 
 export function ConflictsSection({
@@ -14,6 +15,7 @@ export function ConflictsSection({
   documents,
   busy,
   onResolve,
+  onDismiss,
 }: Props) {
   const docName = (id: string | null) =>
     documents.find((d) => d.id === id)?.original_filename ?? "Manual / Prior Source";
@@ -107,6 +109,13 @@ export function ConflictsSection({
               >
                 Use New Value
               </button>
+              <button
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => onDismiss(conflict.id)}
+              >
+                Dismiss (Neither)
+              </button>
             </div>
           </div>
         ))
@@ -132,7 +141,9 @@ export function ConflictsSection({
               <strong>{formatFieldLabel(c.field_key)}</strong>:{" "}
               {c.status === "resolved_use_candidate"
                 ? `Updated to "${c.candidate_value}" (was "${c.existing_value}")`
-                : `Kept "${c.existing_value}" (ignored "${c.candidate_value}")`}
+                : c.status === "dismissed"
+                  ? `Dismissed conflict ("${c.existing_value}" vs "${c.candidate_value}")`
+                  : `Kept "${c.existing_value}" (ignored "${c.candidate_value}")`}
             </div>
           ))}
         </div>

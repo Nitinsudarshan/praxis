@@ -28,8 +28,9 @@ pub fn ingest_document(
         .to_ascii_lowercase();
 
     let mime_type = match (&source_type, extension.as_str()) {
-        (SourceType::ResumePdf | SourceType::LinkedinPdf, _) | (_, "pdf") => "application/pdf",
-        (SourceType::ResumeDocx, _) | (_, "docx") => {
+        (SourceType::ResumePdf | SourceType::LinkedinPdf | SourceType::ProfessionalDocPdf, _)
+        | (_, "pdf") => "application/pdf",
+        (SourceType::ResumeDocx | SourceType::ProfessionalDocDocx, _) | (_, "docx") => {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         }
         _ => {
@@ -175,7 +176,7 @@ fn merge_parsed_resume(
                 )?;
             }
             Some((existing_val, existing_doc_id)) => {
-                if !existing_val.trim().eq_ignore_ascii_case(scalar.value.trim()) {
+                if !values_equivalent(&scalar.field_key, &existing_val, &scalar.value) {
                     // Never silently overwrite: record a conflict preserving both source values
                     let conflict_exists: bool = tx
                         .query_row(
@@ -926,4 +927,92 @@ pub fn set_onboarding_completed(conn: &Connection, completed: bool) -> Result<()
         params![if completed { "true" } else { "false" }],
     )?;
     Ok(())
+}
+
+pub fn dismiss_conflict(conn: &Connection, conflict_id: &str) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    let updated = conn.execute(
+        "UPDATE profile_conflicts SET status = 'dismissed', resolved_at = ?1 WHERE id = ?2",
+        params![now, conflict_id],
+    )?;
+    if updated == 0 {
+        return Err(PraxisError::NotFound(format!("Conflict '{conflict_id}' not found")));
+    }
+    Ok(())
+}
+
+/// Re-parses all active source documents from their preserved original binary files on disk.
+/// Preserves all `user_confirmed` attributes, experiences, educations, and skills while
+/// refreshing unconfirmed extracted data and clearing stale open conflicts.
+pub fn reparse_all_documents(conn: &mut Connection, vault: &DocumentVault) -> Result<usize> {
+    let docs: Vec<(String, String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, stored_rel_path, source_type FROM source_documents
+             WHERE is_active = 1 ORDER BY uploaded_at ASC",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()?
+    };
+
+    let now = Utc::now().to_rfc3339();
+    let tx = conn.transaction()?;
+
+    // Clear stale unconfirmed extractions while keeping all user_confirmed records intact
+    tx.execute("DELETE FROM extracted_facts", [])?;
+    tx.execute("DELETE FROM profile_conflicts WHERE status = 'open'", [])?;
+    tx.execute(
+        "DELETE FROM profile_attributes WHERE attribution_kind != 'user_confirmed'",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM work_experiences WHERE attribution_kind != 'user_confirmed'",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM educations WHERE attribution_kind != 'user_confirmed'",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM skills WHERE attribution_kind != 'user_confirmed'",
+        [],
+    )?;
+
+    let mut reparsed = 0usize;
+    for (doc_id, rel_path, source_type_str) in docs {
+        let disk_path = vault.resolve_path(&rel_path);
+        if !disk_path.exists() {
+            continue;
+        }
+        let bytes = std::fs::read(&disk_path)?;
+        let source_type = SourceType::from_db(&source_type_str);
+        if let Ok(extracted) = extract_and_parse(&bytes, &source_type) {
+            tx.execute(
+                "UPDATE source_documents SET raw_text = ?1, parse_status = ?2, parse_notes = ?3 WHERE id = ?4",
+                params![extracted.raw_text, extracted.parse_status, extracted.parse_notes, doc_id],
+            )?;
+            merge_parsed_resume(&tx, &doc_id, &extracted.parsed, &now)?;
+            reparsed += 1;
+        }
+    }
+
+    tx.commit()?;
+    Ok(reparsed)
+}
+
+fn values_equivalent(field_key: &str, a: &str, b: &str) -> bool {
+    let norm_a = a.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    let norm_b = b.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    if norm_a == norm_b {
+        return true;
+    }
+    if field_key == "phone" {
+        let digits_a: String = a.chars().filter(|c| c.is_ascii_digit()).collect();
+        let digits_b: String = b.chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits_a.len() >= 10 && digits_b.len() >= 10 {
+            let tail_a = &digits_a[digits_a.len() - 10..];
+            let tail_b = &digits_b[digits_b.len() - 10..];
+            return tail_a == tail_b;
+        }
+    }
+    false
 }

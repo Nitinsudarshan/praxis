@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum SourceType {
     ResumePdf,
     ResumeDocx,
+    ProfessionalDocPdf,
+    ProfessionalDocDocx,
     LinkedinPdf,
     LinkedinUrl,
     Manual,
@@ -15,6 +17,8 @@ impl SourceType {
         match self {
             Self::ResumePdf => "resume_pdf",
             Self::ResumeDocx => "resume_docx",
+            Self::ProfessionalDocPdf => "professional_doc_pdf",
+            Self::ProfessionalDocDocx => "professional_doc_docx",
             Self::LinkedinPdf => "linkedin_pdf",
             Self::LinkedinUrl => "linkedin_url",
             Self::Manual => "manual",
@@ -25,6 +29,8 @@ impl SourceType {
         match s {
             "resume_pdf" => Self::ResumePdf,
             "resume_docx" => Self::ResumeDocx,
+            "professional_doc_pdf" => Self::ProfessionalDocPdf,
+            "professional_doc_docx" => Self::ProfessionalDocDocx,
             "linkedin_pdf" => Self::LinkedinPdf,
             "linkedin_url" => Self::LinkedinUrl,
             _ => Self::Manual,

@@ -26,6 +26,8 @@ pub fn run() {
             commands::update_attribute,
             commands::confirm_attribute,
             commands::resolve_conflict,
+            commands::dismiss_conflict,
+            commands::reparse_all_documents,
             commands::save_work_experience,
             commands::delete_work_experience,
             commands::save_education,

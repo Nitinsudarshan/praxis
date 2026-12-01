@@ -1,6 +1,8 @@
 export type SourceType =
   | "resume_pdf"
   | "resume_docx"
+  | "professional_doc_pdf"
+  | "professional_doc_docx"
   | "linkedin_pdf"
   | "linkedin_url"
   | "manual";

@@ -72,6 +72,11 @@ static CONTACT_LABEL_RE: Lazy<Regex> = Lazy::new(|| {
         .expect("valid contact label regex")
 });
 
+static EXPLICIT_LOCATION_LABEL_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^\s*(?:city|location|address|based\s+in|residence)\s*[:\-]\s*(.+)$")
+        .expect("valid explicit location label regex")
+});
+
 static LINKEDIN_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)(?:https?://)?(?:www\.)?linkedin\.com/in/[a-z0-9\-_%]+/?")
         .expect("valid linkedin regex")
@@ -358,7 +363,36 @@ fn extract_header_fields(
             continue;
         }
 
-        // Only inspect top 6 header lines for location (never body paragraphs)
+        // Explicit labeled location line (e.g., "City: Bangalore", "Location: Austin, TX")
+        if idx < 8 {
+            if let Some(caps) = EXPLICIT_LOCATION_LABEL_RE.captures(line) {
+                if let Some(loc_val) = caps.get(1) {
+                    let clean_loc = loc_val
+                        .as_str()
+                        .split('|')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !clean_loc.is_empty()
+                        && clean_loc.len() <= 60
+                        && !parsed.scalars.iter().any(|s| s.field_key == "location")
+                    {
+                        parsed.scalars.push(ExtractedScalar {
+                            field_key: "location".to_string(),
+                            value: clean_loc,
+                            extraction_kind: ExtractionKind::Explicit,
+                            confidence: 0.94,
+                            needs_review: false,
+                        });
+                    }
+                    // Never treat a "City: ..." line as a headline or summary
+                    continue;
+                }
+            }
+        }
+
+        // Only inspect top 6 header lines for unlabeled location (never body paragraphs)
         if idx < 6 && !parsed.scalars.iter().any(|s| s.field_key == "location") {
             if let Some(caps) = LOCATION_RE.captures(line) {
                 if let Some(loc) = caps.get(1) {
@@ -375,7 +409,10 @@ fn extract_header_fields(
 
         // Name candidate: strip inline phone/email labels so "Nitin Sudarshan Phone: +91 ..." works cleanly
         if !name_found && idx <= 4 {
-            let candidate = strip_contact_tokens(line);
+            let candidate = strip_contact_tokens(line)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             let words: Vec<&str> = candidate.split_whitespace().collect();
             let looks_like_name = (2..=4).contains(&words.len())
                 && words.iter().all(|w| {

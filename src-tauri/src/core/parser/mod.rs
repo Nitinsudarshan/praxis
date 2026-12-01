@@ -15,8 +15,10 @@ pub struct ExtractedDocument {
 
 pub fn extract_and_parse(bytes: &[u8], source_type: &SourceType) -> Result<ExtractedDocument> {
     let (raw_text, parse_notes) = match source_type {
-        SourceType::ResumePdf | SourceType::LinkedinPdf => pdf::extract_pdf_text(bytes)?,
-        SourceType::ResumeDocx => docx::extract_docx_text(bytes)?,
+        SourceType::ResumePdf | SourceType::LinkedinPdf | SourceType::ProfessionalDocPdf => {
+            pdf::extract_pdf_text(bytes)?
+        }
+        SourceType::ResumeDocx | SourceType::ProfessionalDocDocx => docx::extract_docx_text(bytes)?,
         SourceType::LinkedinUrl | SourceType::Manual => {
             return Err(PraxisError::UnsupportedFormat(
                 "Only PDF and DOCX files can be parsed as documents".to_string(),

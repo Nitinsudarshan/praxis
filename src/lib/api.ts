@@ -43,6 +43,11 @@ export const api = {
   resolveConflict: (conflictId: string, useCandidate: boolean) =>
     invoke<void>("resolve_conflict", { conflictId, useCandidate }),
 
+  dismissConflict: (conflictId: string) =>
+    invoke<void>("dismiss_conflict", { conflictId }),
+
+  reparseAllDocuments: () => invoke<number>("reparse_all_documents"),
+
   saveWorkExperience: (input: WorkExperienceInput) =>
     invoke<WorkExperience>("save_work_experience", { input }),
 
@@ -75,18 +80,26 @@ export const api = {
     invoke<void>("export_profile_markdown", { destination }),
 };
 
-export async function pickResumeFile(linkedinOnly = false): Promise<{
+export type SourcePickMode = "resume" | "professional_doc" | "linkedin_pdf";
+
+export async function pickSourceFile(mode: SourcePickMode = "resume"): Promise<{
   path: string;
   sourceType: SourceType;
 } | null> {
+  const title =
+    mode === "linkedin_pdf"
+      ? "Select LinkedIn PDF Export"
+      : mode === "professional_doc"
+        ? "Select Executive Summary / Bio / Portfolio (PDF or DOCX)"
+        : "Select Resume / CV (PDF or DOCX)";
+
   const selected = await open({
     multiple: false,
-    title: linkedinOnly
-      ? "Select LinkedIn PDF Export"
-      : "Select Resume (PDF or DOCX)",
-    filters: linkedinOnly
-      ? [{ name: "LinkedIn PDF", extensions: ["pdf"] }]
-      : [{ name: "Resume Documents", extensions: ["pdf", "docx"] }],
+    title,
+    filters:
+      mode === "linkedin_pdf"
+        ? [{ name: "LinkedIn PDF", extensions: ["pdf"] }]
+        : [{ name: "Documents", extensions: ["pdf", "docx"] }],
   });
 
   if (!selected || Array.isArray(selected)) {
@@ -94,11 +107,17 @@ export async function pickResumeFile(linkedinOnly = false): Promise<{
   }
 
   const lower = selected.toLowerCase();
-  const sourceType: SourceType = linkedinOnly
-    ? "linkedin_pdf"
-    : lower.endsWith(".docx")
-      ? "resume_docx"
-      : "resume_pdf";
+  const isDocx = lower.endsWith(".docx");
+  const sourceType: SourceType =
+    mode === "linkedin_pdf"
+      ? "linkedin_pdf"
+      : mode === "professional_doc"
+        ? isDocx
+          ? "professional_doc_docx"
+          : "professional_doc_pdf"
+        : isDocx
+          ? "resume_docx"
+          : "resume_pdf";
 
   return { path: selected, sourceType };
 }
