@@ -61,9 +61,15 @@ static EMAIL_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b").expect("valid email regex")
 });
 
+/// Matches international & domestic phone numbers (e.g. +91 95 1341 1341, +1 (415) 555-0192, 98765-43210).
 static PHONE_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?x)(?:\+?\d{1,3}[\s\-\.]?)?(?:\(?\d{3}\)?[\s\-\.]?)\d{3}[\s\-\.]?\d{4}")
+    Regex::new(r"(?:\+\d{1,3}[\s\-\.]?)?(?:\(?\d{2,5}\)?[\s\-\.]?){2,4}\d{2,5}")
         .expect("valid phone regex")
+});
+
+static CONTACT_LABEL_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:phone|mobile|mob|tel|cell|email|e-mail|mail|contact)\s*:\s*")
+        .expect("valid contact label regex")
 });
 
 static LINKEDIN_RE: Lazy<Regex> = Lazy::new(|| {
@@ -82,27 +88,32 @@ static YEAR_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b(19|20)\d{2}\b").expect("valid year regex"));
 
 static ACHIEVEMENT_METRIC_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(\d+%|\$\d+|\d+x\b|\breduced\b|\bincreased\b|\bgrew\b|\bimproved\b|\bdelivered\b|\blaunched\b|\bsaved\b)")
+    Regex::new(r"(?i)(\d+%|\$\d+|\d+x\b|\b\d+\+?\s*(?:hours|teams|clients|users)|\bNPS\b|\bYoY\b|\breduced\b|\bincreased\b|\bgrew\b|\bimproved\b|\bdelivered\b|\blaunched\b|\bsaved\b|\bexpanded\b)")
         .expect("valid achievement regex")
 });
 
+/// Case-sensitive location regex: only matches valid uppercase US state codes or known countries/cities.
 static LOCATION_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\b([A-Z][a-zA-Z\s]{1,25},\s*(?:[A-Z]{2}|India|USA|United States|UK|United Kingdom|Canada|Germany|Singapore|Australia|Remote))\b")
-        .expect("valid location regex")
+    Regex::new(
+        r"\b([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|India|Karnataka|Maharashtra|Tamil Nadu|Telangana|Delhi|Bengaluru|Bangalore|Mumbai|Hyderabad|Chennai|Pune|USA|United States|UK|United Kingdom|Canada|Germany|Singapore|Australia|UAE|Remote))\b",
+    )
+    .expect("valid location regex")
 });
 
 const KNOWN_TOOLS: &[&str] = &[
     "git", "docker", "kubernetes", "aws", "azure", "gcp", "terraform", "jira", "figma",
     "postgresql", "postgres", "mysql", "sqlite", "mongodb", "redis", "kafka", "vite",
     "webpack", "github actions", "jenkins", "linux", "tableau", "power bi", "excel",
-    "vs code", "notion", "postman", "graphql", "tauri", "prisma", "supabase",
+    "vs code", "notion", "postman", "graphql", "tauri", "prisma", "supabase", "lms",
 ];
 
 const KNOWN_FUNCTIONAL: &[&str] = &[
     "product management", "project management", "agile", "scrum", "stakeholder management",
     "strategy", "leadership", "mentoring", "system design", "architecture", "roadmap",
-    "data analysis", "user research", "go-to-market", "operations", "budgeting",
-    "cross-functional", "program management", "business analysis", "team leadership",
+    "data analysis", "data analytics", "business analytics", "business intelligence",
+    "user research", "go-to-market", "operations", "operational excellence",
+    "process improvement", "budgeting", "cross-functional", "program management",
+    "business analysis", "team leadership", "organizational development",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +126,36 @@ enum Section {
     Certifications,
     Projects,
     Other,
+}
+
+fn is_bullet_line(line: &str) -> bool {
+    matches!(
+        line.chars().next(),
+        Some('•' | '●' | '○' | '▪' | '▫' | '‣' | '-' | '*' | '–' | '—')
+    )
+}
+
+fn strip_bullet(line: &str) -> String {
+    line.trim_start_matches(['•', '●', '○', '▪', '▫', '‣', '-', '*', '–', '—', ' '])
+        .trim()
+        .to_string()
+}
+
+fn extract_best_phone(text: &str) -> Option<String> {
+    // Only search top 15 lines (contact header) to avoid matching numbers in body prose
+    let header_scope: String = text.lines().take(15).collect::<Vec<_>>().join("\n");
+    for m in PHONE_RE.find_iter(&header_scope) {
+        let candidate = m.as_str().trim();
+        // Skip date ranges like "2017 - 2022"
+        if DATE_RANGE_RE.is_match(candidate) {
+            continue;
+        }
+        let digit_count = candidate.chars().filter(|c| c.is_ascii_digit()).count();
+        if (10..=15).contains(&digit_count) {
+            return Some(candidate.to_string());
+        }
+    }
+    None
 }
 
 /// Deterministic, offline structured resume & LinkedIn PDF parser.
@@ -131,7 +172,7 @@ pub fn parse_resume_text(raw_text: &str, source_type: &SourceType) -> ParsedResu
         return parsed;
     }
 
-    // 1. Extract explicit contact scalars across top/full document
+    // 1. Extract explicit contact scalars
     if let Some(m) = EMAIL_RE.find(raw_text) {
         parsed.scalars.push(ExtractedScalar {
             field_key: "email".to_string(),
@@ -142,12 +183,12 @@ pub fn parse_resume_text(raw_text: &str, source_type: &SourceType) -> ParsedResu
         });
     }
 
-    if let Some(m) = PHONE_RE.find(raw_text) {
+    if let Some(phone) = extract_best_phone(raw_text) {
         parsed.scalars.push(ExtractedScalar {
             field_key: "phone".to_string(),
-            value: m.as_str().trim().to_string(),
+            value: phone,
             extraction_kind: ExtractionKind::Explicit,
-            confidence: 0.90,
+            confidence: 0.92,
             needs_review: false,
         });
     }
@@ -195,10 +236,10 @@ pub fn parse_resume_text(raw_text: &str, source_type: &SourceType) -> ParsedResu
         }
     }
 
-    // 3. Name, headline, location from header
+    // 3. Name, headline, location, and implicit intro summary from header
     extract_header_fields(&header_lines, source_type, &mut parsed);
 
-    if !summary_lines.is_empty() {
+    if !summary_lines.is_empty() && !parsed.scalars.iter().any(|s| s.field_key == "summary") {
         let summary = summary_lines.join(" ");
         if summary.len() >= 20 {
             parsed.scalars.push(ExtractedScalar {
@@ -214,49 +255,93 @@ pub fn parse_resume_text(raw_text: &str, source_type: &SourceType) -> ParsedResu
     // 4. Experiences
     parsed.experiences = parse_experiences(&experience_lines, &project_lines);
 
-    // 5. Educations
-    parsed.educations = parse_educations(&education_lines);
+    // 5. Educations + any certifications/credentials bundled under Education
+    let (educations, bundled_certs, bundled_skills) = parse_educations_and_credentials(&education_lines);
+    parsed.educations = educations;
 
     // 6. Skills & Certifications
-    parsed.skills = parse_skills(&skill_lines, &cert_lines);
+    let mut all_cert_lines = cert_lines;
+    all_cert_lines.extend(bundled_certs);
+    let mut all_skill_lines = skill_lines;
+    all_skill_lines.extend(bundled_skills);
+    parsed.skills = parse_skills(&all_skill_lines, &all_cert_lines);
 
     parsed
 }
 
 fn detect_section_heading(line: &str) -> Option<Section> {
+    if is_bullet_line(line) || DATE_RANGE_RE.is_match(line) {
+        return None;
+    }
     let cleaned = line
         .trim_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace())
         .trim()
         .to_ascii_lowercase();
 
-    if cleaned.len() > 42 || cleaned.is_empty() {
+    if cleaned.len() > 60 || cleaned.is_empty() {
         return None;
     }
 
     match cleaned.as_str() {
-        "summary" | "professional summary" | "profile" | "about" | "objective" | "executive summary" => {
-            Some(Section::Summary)
-        }
-        "experience" | "work experience" | "professional experience" | "employment" | "employment history" | "career history" => {
-            Some(Section::Experience)
-        }
-        "education" | "academic background" | "academics" | "qualifications" => {
-            Some(Section::Education)
-        }
-        "skills" | "technical skills" | "core competencies" | "competencies" | "top skills" | "skills & technologies" | "technologies" | "tools & technologies" => {
-            Some(Section::Skills)
-        }
-        "certifications" | "licenses & certifications" | "certificates" | "credentials" => {
-            Some(Section::Certifications)
-        }
+        "summary"
+        | "professional summary"
+        | "profile"
+        | "about"
+        | "objective"
+        | "executive summary" => Some(Section::Summary),
+        "experience"
+        | "work experience"
+        | "professional experience"
+        | "employment"
+        | "employment history"
+        | "career history"
+        | "relevant experience" => Some(Section::Experience),
+        "education"
+        | "academic background"
+        | "academics"
+        | "qualifications"
+        | "education, certifications & credentials"
+        | "education & certifications"
+        | "education and certifications"
+        | "education & credentials" => Some(Section::Education),
+        "skills"
+        | "technical skills"
+        | "core competencies"
+        | "competencies"
+        | "top skills"
+        | "skills & technologies"
+        | "technologies"
+        | "tools & technologies" => Some(Section::Skills),
+        "certifications"
+        | "licenses & certifications"
+        | "certificates"
+        | "credentials"
+        | "certifications & credentials" => Some(Section::Certifications),
         "projects" | "key projects" | "selected projects" | "notable projects" => {
             Some(Section::Projects)
         }
-        "languages" | "publications" | "awards" | "honors-awards" | "volunteer" | "interests" | "references" => {
-            Some(Section::Other)
-        }
+        "languages"
+        | "publications"
+        | "awards"
+        | "honors-awards"
+        | "volunteer"
+        | "interests"
+        | "references" => Some(Section::Other),
         _ => None,
     }
+}
+
+fn strip_contact_tokens(line: &str) -> String {
+    let mut s = EMAIL_RE.replace_all(line, " ").into_owned();
+    s = LINKEDIN_RE.replace_all(&s, " ").into_owned();
+    s = PHONE_RE.replace_all(&s, " ").into_owned();
+    s = CONTACT_LABEL_RE.replace_all(&s, " ").into_owned();
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(|c: char| c == '|' || c == ',' || c == '-' || c == '–' || c == '•')
+        .trim()
+        .to_string()
 }
 
 fn extract_header_fields(
@@ -265,55 +350,52 @@ fn extract_header_fields(
     parsed: &mut ParsedResume,
 ) {
     let mut name_found = false;
+    let mut intro_summary_lines: Vec<String> = Vec::new();
 
     for (idx, line) in header_lines.iter().enumerate() {
-        // Skip pure LinkedIn boilerplate
         let lower = line.to_ascii_lowercase();
         if lower == "contact" || lower.starts_with("page ") {
             continue;
         }
 
-        // Check location
-        if !parsed.scalars.iter().any(|s| s.field_key == "location") {
+        // Only inspect top 6 header lines for location (never body paragraphs)
+        if idx < 6 && !parsed.scalars.iter().any(|s| s.field_key == "location") {
             if let Some(caps) = LOCATION_RE.captures(line) {
                 if let Some(loc) = caps.get(1) {
                     parsed.scalars.push(ExtractedScalar {
                         field_key: "location".to_string(),
                         value: loc.as_str().trim().to_string(),
                         extraction_kind: ExtractionKind::Explicit,
-                        confidence: 0.80,
+                        confidence: 0.85,
                         needs_review: true,
                     });
                 }
             }
         }
 
-        // Likely candidate name: first clean non-contact line with 2..=4 capitalized words
-        if !name_found
-            && idx <= 4
-            && !EMAIL_RE.is_match(line)
-            && !PHONE_RE.is_match(line)
-            && !LINKEDIN_RE.is_match(line)
-            && !line.contains("http")
-        {
-            let words: Vec<&str> = line.split_whitespace().collect();
+        // Name candidate: strip inline phone/email labels so "Nitin Sudarshan Phone: +91 ..." works cleanly
+        if !name_found && idx <= 4 {
+            let candidate = strip_contact_tokens(line);
+            let words: Vec<&str> = candidate.split_whitespace().collect();
             let looks_like_name = (2..=4).contains(&words.len())
                 && words.iter().all(|w| {
                     w.chars()
                         .next()
-                        .map(|c| c.is_alphabetic())
+                        .map(|c| c.is_uppercase())
                         .unwrap_or(false)
                 })
-                && !line.chars().any(|c| c.is_ascii_digit());
+                && !candidate.chars().any(|c| c.is_ascii_digit())
+                && !candidate.contains('|');
+
             if looks_like_name {
                 parsed.scalars.push(ExtractedScalar {
                     field_key: "full_name".to_string(),
-                    value: line.clone(),
+                    value: candidate,
                     extraction_kind: ExtractionKind::Explicit,
                     confidence: if *source_type == SourceType::LinkedinPdf {
-                        0.88
+                        0.90
                     } else {
-                        0.85
+                        0.88
                     },
                     needs_review: false,
                 });
@@ -322,21 +404,43 @@ fn extract_header_fields(
             }
         }
 
-        // Headline: short descriptive line right after name without email/phone
+        // Skip pure contact lines for headline/summary
+        let stripped = strip_contact_tokens(line);
+        if stripped.is_empty() {
+            continue;
+        }
+
+        // Headline: concise descriptor line right after name (supports pipe-separated titles up to 140 chars)
         if name_found
             && !parsed.scalars.iter().any(|s| s.field_key == "headline")
-            && !EMAIL_RE.is_match(line)
-            && !PHONE_RE.is_match(line)
-            && !LINKEDIN_RE.is_match(line)
-            && !LOCATION_RE.is_match(line)
-            && line.len() >= 8
-            && line.len() <= 110
+            && !line.ends_with('.')
+            && stripped.len() >= 10
+            && stripped.len() <= 140
         {
             parsed.scalars.push(ExtractedScalar {
                 field_key: "headline".to_string(),
-                value: line.clone(),
+                value: stripped,
                 extraction_kind: ExtractionKind::Inferred,
-                confidence: 0.72,
+                confidence: 0.80,
+                needs_review: true,
+            });
+            continue;
+        }
+
+        // Remaining header prose before the first section heading is the intro summary
+        if name_found && stripped.len() >= 25 {
+            intro_summary_lines.push(line.clone());
+        }
+    }
+
+    if !intro_summary_lines.is_empty() && !parsed.scalars.iter().any(|s| s.field_key == "summary") {
+        let joined = intro_summary_lines.join(" ");
+        if joined.len() >= 40 {
+            parsed.scalars.push(ExtractedScalar {
+                field_key: "summary".to_string(),
+                value: joined,
+                extraction_kind: ExtractionKind::Inferred,
+                confidence: 0.82,
                 needs_review: true,
             });
         }
@@ -347,20 +451,44 @@ fn parse_experiences(exp_lines: &[String], project_lines: &[String]) -> Vec<Extr
     let mut results: Vec<ExtractedExperience> = Vec::new();
     let mut current: Option<ExtractedExperience> = None;
 
-    for line in exp_lines {
-        let is_bullet = line.starts_with('•')
-            || line.starts_with('-')
-            || line.starts_with('*')
-            || line.starts_with('–')
-            || line.starts_with("▪");
+    let mut i = 0;
+    while i < exp_lines.len() {
+        let line = &exp_lines[i];
+        let is_bullet = is_bullet_line(line);
 
         if !is_bullet && DATE_RANGE_RE.is_match(line) {
             if let Some(exp) = current.take() {
                 results.push(exp);
             }
             let (start_date, end_date, is_current, stripped) = extract_date_range(line);
-            let (designation, organization) = split_role_and_org(&stripped);
-            let inferred_industry = infer_industry(&format!("{organization} {designation}"));
+            let (mut designation, mut organization) = split_role_and_org(&stripped);
+            let mut industry: Option<String> = None;
+
+            // Check if the next line is the Organization | Domain | Industry line
+            // e.g. "NavGurukul | Education & Employability | Social Impact"
+            if i + 1 < exp_lines.len() {
+                let next = &exp_lines[i + 1];
+                if !is_bullet_line(next) && !DATE_RANGE_RE.is_match(next) && next.len() <= 120 && !next.ends_with('.') {
+                    if let Some((org_part, rest_domain)) = next.split_once('|') {
+                        // Line 1 was full designation (e.g. "Head - CEO's Office | Strategy, Programs & Operations")
+                        // and Line 2 is "NavGurukul | Education & Employability | Social Impact"
+                        designation = stripped.clone();
+                        organization = org_part.trim().to_string();
+                        let domain_clean = rest_domain.trim().to_string();
+                        if !domain_clean.is_empty() {
+                            industry = Some(domain_clean);
+                        }
+                        i += 1;
+                    } else if organization.is_empty() && next.len() <= 70 {
+                        organization = next.trim().to_string();
+                        i += 1;
+                    }
+                }
+            }
+
+            if industry.is_none() {
+                industry = infer_industry(&format!("{organization} {designation}"));
+            }
 
             current = Some(ExtractedExperience {
                 organization: if organization.is_empty() {
@@ -376,32 +504,22 @@ fn parse_experiences(exp_lines: &[String], project_lines: &[String]) -> Vec<Extr
                 start_date,
                 end_date,
                 is_current,
-                industry: inferred_industry,
+                industry,
                 responsibilities: Vec::new(),
                 achievements: Vec::new(),
                 projects: Vec::new(),
                 extraction_kind: ExtractionKind::Explicit,
-                confidence: 0.78,
+                confidence: 0.84,
                 needs_review: true,
             });
+            i += 1;
             continue;
         }
 
         if let Some(ref mut exp) = current {
-            let cleaned = line
-                .trim_start_matches(['•', '-', '*', '–', '▪', ' '])
-                .trim()
-                .to_string();
+            let cleaned = strip_bullet(line);
             if cleaned.is_empty() {
-                continue;
-            }
-
-            // If organization or designation was unspecified and this is a short non-bullet header line
-            if !is_bullet && exp.organization == "Unspecified Organization" && cleaned.len() < 80 {
-                exp.organization = cleaned;
-                if exp.industry.is_none() {
-                    exp.industry = infer_industry(&exp.organization);
-                }
+                i += 1;
                 continue;
             }
 
@@ -409,26 +527,37 @@ fn parse_experiences(exp_lines: &[String], project_lines: &[String]) -> Vec<Extr
                 || cleaned.to_ascii_lowercase().starts_with("projects:")
             {
                 exp.projects.push(cleaned);
-            } else if ACHIEVEMENT_METRIC_RE.is_match(&cleaned) {
-                exp.achievements.push(cleaned);
+            } else if is_bullet {
+                if ACHIEVEMENT_METRIC_RE.is_match(&cleaned) {
+                    exp.achievements.push(cleaned);
+                } else {
+                    exp.responsibilities.push(cleaned);
+                }
             } else {
-                exp.responsibilities.push(cleaned);
+                // Non-bullet narrative paragraph line under a role: merge wrapped lines cleanly
+                if let Some(last) = exp.responsibilities.last_mut() {
+                    if !last.ends_with('.') && last.len() < 500 {
+                        last.push(' ');
+                        last.push_str(&cleaned);
+                    } else {
+                        exp.responsibilities.push(cleaned);
+                    }
+                } else {
+                    exp.responsibilities.push(cleaned);
+                }
             }
         }
+        i += 1;
     }
 
     if let Some(exp) = current {
         results.push(exp);
     }
 
-    // Attach standalone project lines to the most recent experience if present
     if !project_lines.is_empty() {
         if let Some(first_exp) = results.first_mut() {
             for pl in project_lines.iter().take(5) {
-                let cleaned = pl
-                    .trim_start_matches(['•', '-', '*', '–', '▪', ' '])
-                    .trim()
-                    .to_string();
+                let cleaned = strip_bullet(pl);
                 if !cleaned.is_empty() {
                     first_exp.projects.push(cleaned);
                 }
@@ -479,7 +608,9 @@ fn split_role_and_org(text: &str) -> (String, String) {
 
 fn infer_industry(context: &str) -> Option<String> {
     let lower = context.to_ascii_lowercase();
-    if lower.contains("bank") || lower.contains("fintech") || lower.contains("payments") || lower.contains("capital") {
+    if lower.contains("edtech") || lower.contains("education") || lower.contains("learning") || lower.contains("test prep") {
+        Some("Education & EdTech".to_string())
+    } else if lower.contains("bank") || lower.contains("fintech") || lower.contains("payments") || lower.contains("capital") {
         Some("Financial Services / FinTech".to_string())
     } else if lower.contains("health") || lower.contains("med") || lower.contains("clinical") || lower.contains("pharma") {
         Some("Healthcare / Life Sciences".to_string())
@@ -492,25 +623,42 @@ fn infer_industry(context: &str) -> Option<String> {
     }
 }
 
-fn parse_educations(edu_lines: &[String]) -> Vec<ExtractedEducation> {
-    let mut results: Vec<ExtractedEducation> = Vec::new();
+fn parse_educations_and_credentials(
+    edu_lines: &[String],
+) -> (Vec<ExtractedEducation>, Vec<String>, Vec<String>) {
+    let mut educations: Vec<ExtractedEducation> = Vec::new();
+    let mut certs: Vec<String> = Vec::new();
+    let mut inferred_skills: Vec<String> = Vec::new();
+
     let degree_keywords = [
         "b.tech", "b.e.", "b.sc", "b.s.", "bachelor", "m.tech", "m.sc", "m.s.", "master",
-        "mba", "ph.d", "phd", "doctorate", "diploma", "b.a.", "m.a.", "associate",
+        "mba", "pgdm", "ph.d", "phd", "doctorate", "diploma", "b.a.", "m.a.", "associate",
+    ];
+    let cert_keywords = [
+        "certificate", "certified", "certification", "six sigma", "black belt", "green belt",
+        "specialist", "chrmp", "pmp", "google ", "cisco", "aigpe", "iim ", "johns hopkins",
+        "coursera", "udemy", "aws ", "azure ",
     ];
 
     let mut i = 0;
     while i < edu_lines.len() {
         let line = &edu_lines[i];
         let lower = line.to_ascii_lowercase();
+
+        if lower == "education" || lower == "certifications" || lower == "credentials" {
+            i += 1;
+            continue;
+        }
+
         let has_degree = degree_keywords.iter().any(|k| lower.contains(k));
+        let has_cert = cert_keywords.iter().any(|k| lower.contains(k));
         let has_institution = lower.contains("university")
             || lower.contains("institute")
             || lower.contains("college")
             || lower.contains("school")
             || lower.contains("academy");
 
-        if has_degree || has_institution {
+        if has_degree {
             let (mut start_date, mut end_date, _, stripped) = extract_date_range(line);
             if start_date.is_none() && end_date.is_none() {
                 let years: Vec<String> = YEAR_RE
@@ -525,30 +673,17 @@ fn parse_educations(edu_lines: &[String]) -> Vec<ExtractedEducation> {
                 }
             }
 
-            let mut institution = String::new();
-            let mut qualification = String::new();
+            let (left, right) = split_role_and_org(&stripped);
+            let mut qualification = left;
+            let mut institution = right;
             let mut field_of_study = None;
 
-            let (left, right) = split_role_and_org(&stripped);
-            if has_degree && !right.is_empty() {
-                qualification = left;
-                institution = right;
-            } else if has_institution && !right.is_empty() {
-                institution = left;
-                qualification = right;
-            } else if has_institution {
-                institution = stripped.clone();
-                if i + 1 < edu_lines.len() {
-                    let next_line = &edu_lines[i + 1];
-                    let next_lower = next_line.to_ascii_lowercase();
-                    if degree_keywords.iter().any(|k| next_lower.contains(k)) {
-                        qualification = next_line.clone();
-                        i += 1;
-                    }
-                }
-            } else {
-                qualification = stripped.clone();
-                if i + 1 < edu_lines.len() {
+            if institution.is_empty() && i + 1 < edu_lines.len() {
+                let next_lower = edu_lines[i + 1].to_ascii_lowercase();
+                if next_lower.contains("university")
+                    || next_lower.contains("institute")
+                    || next_lower.contains("college")
+                {
                     institution = edu_lines[i + 1].clone();
                     i += 1;
                 }
@@ -561,9 +696,19 @@ fn parse_educations(edu_lines: &[String]) -> Vec<ExtractedEducation> {
                     qualification = deg_clean;
                     field_of_study = Some(field_clean);
                 }
+            } else if let Some(open_p) = qualification.find('(') {
+                if let Some(close_p) = qualification[open_p..].find(')') {
+                    let inner = qualification[open_p + 1..open_p + close_p].trim();
+                    if !inner.is_empty()
+                        && !inner.eq_ignore_ascii_case("in progress")
+                        && !inner.eq_ignore_ascii_case("pgdm")
+                    {
+                        field_of_study = Some(inner.to_string());
+                    }
+                }
             }
 
-            results.push(ExtractedEducation {
+            educations.push(ExtractedEducation {
                 institution: if institution.is_empty() {
                     "Unspecified Institution".to_string()
                 } else {
@@ -578,14 +723,43 @@ fn parse_educations(edu_lines: &[String]) -> Vec<ExtractedEducation> {
                 start_date,
                 end_date,
                 extraction_kind: ExtractionKind::Explicit,
+                confidence: 0.84,
+                needs_review: true,
+            });
+        } else if has_cert {
+            certs.push(line.clone());
+        } else if has_institution && !line.contains(" - ") {
+            // Standalone institution line with degree on next line
+            let (start_date, end_date, _, stripped) = extract_date_range(line);
+            let mut qualification = "Unspecified Qualification".to_string();
+            if i + 1 < edu_lines.len() {
+                let next_lower = edu_lines[i + 1].to_ascii_lowercase();
+                if degree_keywords.iter().any(|k| next_lower.contains(k)) {
+                    qualification = edu_lines[i + 1].clone();
+                    i += 1;
+                }
+            }
+            educations.push(ExtractedEducation {
+                institution: stripped,
+                qualification,
+                field_of_study: None,
+                start_date,
+                end_date,
+                extraction_kind: ExtractionKind::Explicit,
                 confidence: 0.78,
                 needs_review: true,
             });
+        } else if line.contains(" - ") && line.len() <= 110 {
+            // Credential line formatted as "Course / Credential - Issuer"
+            certs.push(line.clone());
+        } else if KNOWN_FUNCTIONAL.iter().any(|f| lower.contains(f)) && line.len() <= 90 {
+            // Category heading inside credentials (e.g. "Operational Excellence", "Data Analytics, Business Analytics, and Business Intelligence")
+            inferred_skills.push(format!("Functional: {}", line.replace(" and ", ", ")));
         }
         i += 1;
     }
 
-    results
+    (educations, certs, inferred_skills)
 }
 
 fn parse_skills(skill_lines: &[String], cert_lines: &[String]) -> Vec<ExtractedSkill> {
@@ -598,7 +772,11 @@ fn parse_skills(skill_lines: &[String], cert_lines: &[String]) -> Vec<ExtractedS
             let p = prefix.to_ascii_lowercase();
             if p.contains("tool") || p.contains("platform") || p.contains("cloud") {
                 explicit_category = Some(SkillCategory::Tools);
-            } else if p.contains("functional") || p.contains("soft") || p.contains("leadership") || p.contains("domain") {
+            } else if p.contains("functional")
+                || p.contains("soft")
+                || p.contains("leadership")
+                || p.contains("domain")
+            {
                 explicit_category = Some(SkillCategory::Functional);
             } else if p.contains("cert") {
                 explicit_category = Some(SkillCategory::Certification);
@@ -610,12 +788,9 @@ fn parse_skills(skill_lines: &[String], cert_lines: &[String]) -> Vec<ExtractedS
             line.as_str()
         };
 
-        for token in payload.split([',', '|', '•', ';']) {
-            let cleaned = token
-                .trim()
-                .trim_start_matches(['-', '*', '▪', ' '])
-                .trim();
-            if cleaned.len() < 2 || cleaned.len() > 55 {
+        for token in payload.split([',', '|', '•', '●', ';']) {
+            let cleaned = strip_bullet(token);
+            if cleaned.len() < 2 || cleaned.len() > 60 {
                 continue;
             }
             let key = cleaned.to_ascii_lowercase();
@@ -623,11 +798,11 @@ fn parse_skills(skill_lines: &[String], cert_lines: &[String]) -> Vec<ExtractedS
                 continue;
             }
             let (category, kind, confidence) = match &explicit_category {
-                Some(cat) => (cat.clone(), ExtractionKind::Explicit, 0.88),
+                Some(cat) => (cat.clone(), ExtractionKind::Explicit, 0.86),
                 None => classify_skill(&key),
             };
             results.push(ExtractedSkill {
-                name: cleaned.to_string(),
+                name: cleaned,
                 category,
                 extraction_kind: kind,
                 confidence,
@@ -637,10 +812,8 @@ fn parse_skills(skill_lines: &[String], cert_lines: &[String]) -> Vec<ExtractedS
     }
 
     for line in cert_lines {
-        let cleaned = line
-            .trim_start_matches(['•', '-', '*', '–', '▪', ' '])
-            .trim();
-        if cleaned.len() < 3 || cleaned.len() > 120 {
+        let cleaned = strip_bullet(line);
+        if cleaned.len() < 3 || cleaned.len() > 140 {
             continue;
         }
         let key = cleaned.to_ascii_lowercase();
@@ -648,10 +821,10 @@ fn parse_skills(skill_lines: &[String], cert_lines: &[String]) -> Vec<ExtractedS
             continue;
         }
         results.push(ExtractedSkill {
-            name: cleaned.to_string(),
+            name: cleaned,
             category: SkillCategory::Certification,
             extraction_kind: ExtractionKind::Explicit,
-            confidence: 0.86,
+            confidence: 0.88,
             needs_review: false,
         });
     }
@@ -662,9 +835,16 @@ fn parse_skills(skill_lines: &[String], cert_lines: &[String]) -> Vec<ExtractedS
 fn classify_skill(lower: &str) -> (SkillCategory, ExtractionKind, f64) {
     if KNOWN_TOOLS.iter().any(|t| lower == *t || lower.contains(t)) {
         (SkillCategory::Tools, ExtractionKind::Inferred, 0.82)
-    } else if KNOWN_FUNCTIONAL.iter().any(|f| lower == *f || lower.contains(f)) {
+    } else if KNOWN_FUNCTIONAL
+        .iter()
+        .any(|f| lower == *f || lower.contains(f))
+    {
         (SkillCategory::Functional, ExtractionKind::Inferred, 0.80)
-    } else if lower.contains("certified") || lower.contains("certification") || lower.contains("pmp") || lower.contains("aws solutions") {
+    } else if lower.contains("certified")
+        || lower.contains("certification")
+        || lower.contains("pmp")
+        || lower.contains("aws solutions")
+    {
         (SkillCategory::Certification, ExtractionKind::Inferred, 0.82)
     } else {
         (SkillCategory::Technical, ExtractionKind::Explicit, 0.82)

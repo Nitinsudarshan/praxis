@@ -401,4 +401,89 @@ mod tests {
         assert!(!log_contents.contains("secret.person@example.com"));
         assert!(!log_contents.contains("Secret Person"));
     }
+
+    #[test]
+    fn test_executive_resume_layout_and_no_false_location() {
+        let resume_text = "\
+Rohan Sharma Phone: +91 98 1234 5678
+Email: rohan.sharma@example.com
+Business & Operations Leader | Education & EdTech | Growth, Scale & Execution
+Business and operations leader with 14+ years of experience driving growth, operational excellence, and organizational scale across Education and EdTech ecosystems.
+WORK EXPERIENCE
+Head - CEO's Office | Strategy, Programs & Operations October 2025 - Present
+EduBridge Foundation | Education & Employability | Social Impact
+Partner with the CEO to drive strategic initiatives and operational governance.
+● Drive execution and performance management across key organizational initiatives.
+● Reduced operational turnaround time by 40% through workflow automation.
+Chief Business Officer (CBO) | Business Operations & Growth February 2024 - June 2024
+LearnSphere | K-12 Assessments & Test Prep | EdTech
+● Led cross-functional operations across Sales, Product, Marketing, and Delivery.
+● Expanded institutional partnerships, driving 35% YoY growth in contract value.
+EDUCATION, CERTIFICATIONS & CREDENTIALS
+Education
+MBA (PGDM) | Great Lakes Institute of Management (In Progress) Aug 2025 - July 2027
+Bachelor of Engineering (Mechanical) | Vemana Institute of Technology July 2006 - August 2010
+Operational Excellence
+Lean Six Sigma Black Belt (LSSGB) - AIGPE
+Data Analytics, Business Analytics, and Business Intelligence
+Google Data Analytics - Google Career Certificates
+Leadership Strategies and Organizational Development
+Leadership Skills - IIM Ahmedabad
+";
+        let parsed = parser::structured::parse_resume_text(resume_text, &SourceType::ResumePdf);
+
+        let scalar = |k: &str| {
+            parsed
+                .scalars
+                .iter()
+                .find(|s| s.field_key == k)
+                .map(|s| s.value.as_str())
+        };
+
+        assert_eq!(scalar("full_name"), Some("Rohan Sharma"));
+        assert_eq!(scalar("phone"), Some("+91 98 1234 5678"));
+        assert_eq!(scalar("email"), Some("rohan.sharma@example.com"));
+        assert_eq!(
+            scalar("location"),
+            None,
+            "Must NOT fabricate a false location from 'Business Analytics, and'"
+        );
+        assert!(scalar("headline").unwrap().contains("Business & Operations Leader"));
+        assert!(scalar("summary").unwrap().contains("14+ years"));
+
+        assert_eq!(parsed.experiences.len(), 2);
+        assert_eq!(parsed.experiences[0].organization, "EduBridge Foundation");
+        assert!(parsed.experiences[0].designation.contains("Head - CEO's Office"));
+        assert!(parsed.experiences[0].is_current);
+        assert_eq!(
+            parsed.experiences[0].industry.as_deref(),
+            Some("Education & Employability | Social Impact")
+        );
+        assert!(!parsed.experiences[0].achievements.is_empty());
+
+        assert_eq!(parsed.educations.len(), 2);
+        assert_eq!(parsed.educations[0].qualification, "MBA (PGDM)");
+        assert!(parsed.educations[0].institution.contains("Great Lakes"));
+        assert_eq!(parsed.educations[1].field_of_study.as_deref(), Some("Mechanical"));
+
+        let certs: Vec<&str> = parsed
+            .skills
+            .iter()
+            .filter(|s| s.category == SkillCategory::Certification)
+            .map(|s| s.name.as_str())
+            .collect();
+        assert!(certs.iter().any(|c| c.contains("Lean Six Sigma")));
+        assert!(certs.iter().any(|c| c.contains("Google Data Analytics")));
+        assert!(certs.iter().any(|c| c.contains("IIM Ahmedabad")));
+    }
+
+    #[test]
+    fn test_pdf_kerning_repair() {
+        let fragmented = "W O R K  E X P E R I E N C E\nB usiness A n alytics, and D ata";
+        let repaired = parser::pdf::repair_kerning_artifacts(fragmented);
+        assert!(repaired.contains("WORK"));
+        assert!(repaired.contains("EXPERIENCE"));
+        assert!(repaired.contains("Business"));
+        assert!(repaired.contains("Analytics"));
+    }
 }
